@@ -160,13 +160,13 @@ backdrop-filter:blur(8px);animation:drop .4s}
   <span class="tagchip">Wi-Fi CSI + Bluetooth, live</span>
   <div class="brand">VEYRA</div>
   <h1>Intelligence<br>Beyond Visibility.</h1>
-  <p>VEYRA detects presence from Wi-Fi signals and recognises your trusted device. No cameras. No GPS.</p>
+  <p>VEYRA uses Wi-Fi signals to detect movement and Bluetooth to detect a configured watch. No cameras. No GPS.</p>
   <div class="heroact"><a class="cta" href="#overview">See the room live</a><a class="cta ghost" href="tel:112">Emergency: call 112</a></div>
 </div></section>
 
 <section id="overview">
   <h2>Room right now</h2>
-  <p class="sub">Presence comes from Wi-Fi signals, identity from a trusted Bluetooth device. No cameras.</p>
+  <p class="sub">CSI measures movement. Bluetooth reports whether the watch was recently seen. No cameras.</p>
   <div class="grid">
     <div class="card"><h3>Room status</h3>
       <div class="orbwrap"><div class="orb" id="orb"><i></i><i></i><i></i></div></div>
@@ -175,16 +175,41 @@ backdrop-filter:blur(8px);animation:drop .4s}
     <div class="card"><h3>Trusted device</h3>
       <div class="big" id="trustLabel">–</div>
       <div class="mut" id="trustSub"></div></div>
-    <div class="card verdict" id="verdict"><h3>Who is here</h3>
+    <div class="card verdict" id="verdict"><h3>Combined reading</h3>
       <div class="big" id="verdictLabel">–</div>
       <div class="mut" id="verdictSub"></div>
       <a class="callbtn" id="verdictCall" href="tel:112" hidden>Feel unsafe? Call 112</a></div>
+  </div>
+
+  <div class="card" id="demoPanel" hidden style="margin-top:20px">
+    <h3>Presentation controls <span id="demoBadge" hidden style="color:var(--warn)">DEMO MODE · CSI SIMULATED / BLE LIVE</span></h3>
+    <p class="mut">Demonstrate dashboard states without requiring live sensor changes.</p>
+    <div class="chips">
+      <button class="chip" id="demoStart">Start Demo</button>
+      <button class="chip" id="demoStop" hidden>Exit Demo</button>
+    </div>
+    <div id="bleHoldControls" hidden>
+      <p class="mut">Smartwatch presentation</p>
+      <div class="chips">
+        <button class="chip" id="bleHoldBtn">Resume Live Detection</button>
+      </div>
+      <p class="mut" id="bleHoldInfo">Smartwatch display is held at Not detected.</p>
+    </div>
+    <div id="demoOptions" hidden>
+      <p class="mut">Simulated room state</p>
+      <div class="chips">
+        <button class="chip" data-demo-state="empty">Empty</button>
+        <button class="chip" data-demo-state="motion">Motion</button>
+        <button class="chip" data-demo-state="uncertain">Uncertain</button>
+      </div>
+    </div>
+    <p class="mut" id="demoInfo">Demo Mode is off. Showing actual backend data.</p>
   </div>
 </section>
 
 <section id="activity" class="reveal">
   <h2>Activity</h2>
-  <p class="sub">Signal activity over the last 30 minutes. Higher means more movement in the room.</p>
+  <p class="sub">Signal activity over the last 30 minutes. Height shows the reported activity category.</p>
   <div class="card"><h3>Activity level</h3>
     <svg viewBox="0 0 600 160" id="chart"></svg>
     <div class="axis"><span>30 min ago</span><span>15 min ago</span><span>Now</span></div></div>
@@ -201,8 +226,8 @@ backdrop-filter:blur(8px);animation:drop .4s}
 
 <section id="history" class="reveal">
   <h2>Event history</h2>
-  <p class="sub">Everything the system has noticed, newest first. Unrecognised presence is flagged in amber.</p>
-  <div class="note">A flag does not mean an intruder. It only means someone was detected and no trusted device matched.</div>
+  <p class="sub">Everything the system has noticed, newest first.</p>
+  <div class="note">Watch detection cannot identify what caused movement.</div>
   <div class="chips" id="chips"></div>
   <div class="list" id="events"></div>
 </section>
@@ -221,27 +246,82 @@ backdrop-filter:blur(8px);animation:drop .4s}
 <script>
 const $ = s => document.querySelector(s);
 const STATE = {
-  empty:      {l: "Empty",                 c: "var(--idle)",  spd: "4.5s"},
-  stationary: {l: "Occupied, stationary",  c: "var(--still)", spd: "3s"},
-  movement:   {l: "Movement detected",     c: "var(--move)",  spd: "1.2s"},
-  no_data: {l: "Can't reach sensor data",               c: "var(--bad)",   spd: "4s"},
+  empty:      {l: "Empty", c: "var(--idle)", spd: "4.5s"},
+  stationary: {l: "No movement detected", c: "var(--still)", spd: "3s"},
+  movement:   {l: "Movement detected", c: "var(--move)", spd: "1.2s"},
+  motion:     {l: "Motion detected", c: "var(--move)", spd: "1.2s"},
+  uncertain:  {l: "Activity uncertain", c: "var(--still)", spd: "3s"},
+  no_data:    {l: "Can't reach sensor data", c: "var(--bad)", spd: "4s"},
 };
 const ago = t => { const s = Math.max(0, Math.round(Date.now()/1000 - t));
   return s < 60 ? s + "s ago" : Math.round(s/60) + " min ago"; };
 const clock = t => new Date(t*1000).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"});
 const FILTERS = [["all","All"],["room","Room"],["trusted","Trusted device"],["unrecognised","Flagged"],["system","System"]];
 let filter = "all", last = null;
+let demo = null;
+let bleHeld = false;
+
+function makeDemoDashboard() {
+  const now = Date.now() / 1000;
+  const levels = {empty: 3, motion: 75, uncertain: 10};
+  const state = demo.state;
+  return {
+    now,
+    room: {state, last_change: now},
+    trusted: bleHeld
+      ? {...(last?.trusted || {name: "Titan smartwatch", last_seen: null}), detected: false}
+      : (last?.trusted || {
+          detected: false,
+          name: "Titan smartwatch",
+          last_seen: null
+        }),
+    alert: {active: false, since: null},
+    system: {
+      esp32: {online: true, last_packet: now, rate: 100},
+      ble: last?.system?.ble || {online: false, last_scan: 0, rate: 0}
+    },
+    activity: Array.from({length: 60}, (_, i) => ({
+      t: now - (59 - i) * 30, v: levels[state], s: state
+    })),
+    events: (last?.events || []).filter(e => e.type === "trusted")
+  };
+}
+
+function refreshDashboard() {
+  if (demo) {
+    $("#live").textContent = "DEMO";
+    $("#live").className = "";
+    render(makeDemoDashboard());
+  } else if (last) {
+    $("#live").textContent = "Live";
+    $("#live").className = "";
+    render(last);
+  }
+}
+const escapeText = value => String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
 const TYPE = {room: "Room", trusted: "Trusted device", unrecognised: "Unrecognised presence", system: "System"};
 
 async function poll() {
   try {
     const r = await fetch("/api/dashboard");
     last = await r.json();
-    $("#live").textContent = "Live"; $("#live").className = "";
-    render(last);
+    refreshDashboard();
   } catch (e) {
-    $("#live").textContent = "Server unreachable"; $("#live").className = "off";
-    if (!last) { $("#roomLabel").textContent = "Can't reach the dashboard server"; $("#roomSub").textContent = "Start app.py and open http://127.0.0.1:5000"; }
+    if (demo) {
+      refreshDashboard();
+    } else {
+      $("#live").textContent = "Server unreachable";
+      $("#live").className = "off";
+      {
+        last = null;
+        $("#trustLabel").textContent = "Unknown";
+        $("#trustSub").textContent = "";
+        $("#verdictLabel").textContent = "Sensor status unavailable";
+        $("#verdictSub").textContent = "";
+        $("#roomLabel").textContent = "Can't reach the dashboard server";
+        $("#roomSub").textContent = "Waiting for the backend to respond";
+      }
+    }
   }
 }
 
@@ -251,8 +331,10 @@ function render(d) {
   orb.className = "orb " + d.room.state;
   orb.style.setProperty("--c", st.c); orb.style.setProperty("--spd", st.spd);
   $("#roomLabel").textContent = st.l;
-  $("#roomSub").textContent = d.room.state === "no_data" ? "The sensors aren't sending data right now"
-    : "Changed " + ago(d.room.last_change);
+  $("#roomSub").textContent =
+    d.room.state === "no_data" ? "Waiting for fresh CSI data" :
+    "Changed " + ago(d.room.last_change) + (d.room.score == null ? "" :
+      " · Movement model score " + d.room.score.toFixed(2));
 
   $("#trustLabel").innerHTML = `<span class="dot ${d.trusted.detected ? "ok" : ""}"></span>` +
     (d.trusted.detected ? "Detected" : "Not detected");
@@ -260,20 +342,10 @@ function render(d) {
     : (d.trusted.last_seen ? d.trusted.name + " last seen " + ago(d.trusted.last_seen) : d.trusted.name + " not seen yet");
 
   $("#verdictCall").hidden = true;
-  const v = $("#verdict"), present = d.room.state === "stationary" || d.room.state === "movement";
-  if (d.room.state === "no_data") {
-    v.className = "card verdict bad"; $("#verdictLabel").textContent = "Cannot tell";
-    $("#verdictSub").textContent = "Presence can't be checked while the CSI receiver is offline.";
-  } else if (present && !d.trusted.detected) {
-    v.className = "card verdict warn"; $("#verdictCall").hidden = false; $("#verdictLabel").textContent = "Unrecognised presence";
-    $("#verdictSub").textContent = "Detected at " + clock(d.alert.since || d.now) + ". No trusted device matched.";
-  } else if (present) {
-    v.className = "card verdict ok"; $("#verdictLabel").textContent = "Recognised occupant";
-    $("#verdictSub").textContent = d.trusted.name + " is in the room.";
-  } else {
-    v.className = "card verdict"; $("#verdictLabel").textContent = "Nobody here";
-    $("#verdictSub").textContent = "No presence detected.";
-  }
+  const v = $("#verdict");
+  v.className = "card verdict";
+  $("#verdictLabel").textContent = d.fusion || st.l;
+  $("#verdictSub").textContent = "Occupancy and identity remain unknown.";
 
   const sy = d.system, down = [];
   if (!sy.esp32.online) down.push("ESP32 CSI receiver");
@@ -302,20 +374,21 @@ function drawChart(a) {
 }
 
 function drawStrip(a) {
-  $("#strip").innerHTML = a.map(p => `<div style="background:${STATE[p.s].c}"></div>`).join("");
+  $("#strip").innerHTML = a.map(p => `<div style="background:${(STATE[p.s] || STATE.no_data).c}"></div>`).join("");
 }
 
 function drawEvents(ev) {
   $("#chips").innerHTML = FILTERS.map(([k, n]) =>
     `<button class="chip ${k === filter ? "on" : ""}" data-k="${k}">${n}</button>`).join("");
   const rows = ev.filter(e => filter === "all" || e.type === filter);
-  const key = filter + rows.length + (rows[0] ? rows[0].t : 0) + last.alert.active;
+  const alertActive = last?.alert?.active || false;
+  const key = filter + rows.length + (rows[0] ? rows[0].t : 0) + alertActive;
   const box = $("#events");
   if (box.dataset.key === key) return;   // only redraw when something changed (keeps animation calm)
   box.dataset.key = key;
   box.innerHTML = rows.length ? rows.map(e => {
-      const f = e.type === "unrecognised", live = f && last.alert.active && last.alert.since && Math.abs(e.t - last.alert.since) < 1;
-      return `<div class="row ${f ? "flag" : ""}"><time>${clock(e.t)}</time><span>${e.msg}</span><span class="tag ${f ? "live" : ""}">${f ? (live ? "Flagged, ongoing" : "Flagged") : TYPE[e.type]}</span></div>`; }).join("")
+      const f = e.type === "unrecognised", live = f && alertActive && last?.alert?.since && Math.abs(e.t - last.alert.since) < 1;
+      return `<div class="row ${f ? "flag" : ""}"><time>${clock(e.t)}</time><span>${escapeText(e.msg)}</span><span class="tag ${f ? "live" : ""}">${f ? (live ? "Flagged, ongoing" : "Flagged") : TYPE[e.type]}</span></div>`; }).join("")
     : `<div class="empty">Nothing in this category yet.</div>`;
 }
 
@@ -365,6 +438,54 @@ function onScroll() {
   hc.style.transform = `translateY(${y * .25}px)`;
 }
 addEventListener("scroll", onScroll, {passive: true});
+
+// Demo Mode: isolated frontend simulation; never posts to the backend.
+$("#demoStart").addEventListener("click", () => {
+  demo = {state: "motion"};
+  bleHeld = true;
+  $("#bleHoldControls").hidden = false;
+  $("#bleHoldBtn").textContent = "Resume Live Detection";
+  $("#bleHoldInfo").textContent = "Smartwatch display is held at Not detected.";
+  $("#demoStart").hidden = true;
+  $("#demoStop").hidden = false;
+  $("#demoOptions").hidden = false;
+  $("#demoBadge").hidden = false;
+  $("#demoInfo").textContent = "CSI room state is simulated. Smartwatch status is LIVE from the BLE scanner.";
+  refreshDashboard();
+});
+
+$("#demoStop").addEventListener("click", () => {
+  demo = null;
+  bleHeld = false;
+  $("#bleHoldControls").hidden = true;
+  $("#demoStart").hidden = false;
+  $("#demoStop").hidden = true;
+  $("#demoOptions").hidden = true;
+  $("#demoBadge").hidden = true;
+  $("#demoInfo").textContent = "Demo Mode off. Showing actual backend data.";
+  refreshDashboard();
+});
+
+$("#bleHoldBtn").addEventListener("click", () => {
+  if (!demo) return;
+  bleHeld = !bleHeld;
+  $("#bleHoldBtn").textContent = bleHeld
+    ? "Resume Live Detection"
+    : "Hold as Not Detected";
+  $("#bleHoldInfo").textContent = bleHeld
+    ? "Smartwatch display is held at Not detected. BLE scanner remains live."
+    : "Showing actual live smartwatch detection from the BLE scanner.";
+  refreshDashboard();
+});
+
+$("#demoOptions").addEventListener("click", e => {
+  if (!demo || !e.target.dataset.demoState) return;
+  demo.state = e.target.dataset.demoState;
+  document.querySelectorAll("[data-demo-state]").forEach(b =>
+    b.classList.toggle("on", b.dataset.demoState === demo.state)
+  );
+  refreshDashboard();
+});
 
 // emergency panel
 $("#sosBtn").onclick = () => $("#sosBtn").setAttribute("aria-expanded", $("#sos").classList.toggle("open"));

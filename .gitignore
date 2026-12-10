@@ -3,3 +3,41 @@ __pycache__/
 *.py[cod]
 .DS_Store
 .env
+.callbridge_token
+callbridge_contacts.json
+.veyra_private/
+
+# Local development backups
+backups/
+*.bak
+*.backup
+*.before_*
+*.pre_*
+*_backup.py
+
+# Runtime device information
+Veyra_BLE/ble_status.json
+
+# Android generated files
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Private experimental recordings pending review
+data/raw/
+data/nov19_anika/
+data/house_model/
+VEYRA_Phase2_Evidence/
+
+# IDE metadata
+.idea/
+
+# Unreviewed experimental datasets
+data/processed/
+models/occupancy_features.csv
+Veyra_BLE/manifest_original.csv
